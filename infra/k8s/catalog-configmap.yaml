@@ -1,0 +1,18 @@
+# ===========================================================================
+# Kubernetes ConfigMap — Catalog Service
+# ===========================================================================
+# ConfigMaps store non-sensitive configuration data as key-value pairs.
+# They are injected into pods as environment variables, keeping config
+# separate from the container image (12-factor app methodology).
+# ===========================================================================
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: catalog-config
+  namespace: default
+  labels:
+    app: catalog-service
+data:
+  PORT: "3001"
+  MONGO_DB: "catalog"

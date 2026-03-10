@@ -1,0 +1,204 @@
+# ===========================================================================
+# Docker Compose — Local Development Stack
+# ===========================================================================
+# This file spins up the complete e-commerce platform locally:
+#   - 4 microservices (catalog, order, identity, cart)
+#   - 3 data stores (MongoDB, PostgreSQL, Redis)
+#   - 2 frontend apps (store, admin dashboard)
+#
+# All services are connected via a shared bridge network (ecommerce-net)
+# so they can discover each other by container name (Docker DNS).
+#
+# Usage:
+#   docker compose up --build         # build and start everything
+#   docker compose up -d              # start in detached mode
+#   docker compose down -v            # stop and remove volumes
+# ===========================================================================
+
+services:
+  # =========================================================================
+  # Data Stores
+  # =========================================================================
+
+  mongodb:
+    image: mongo:7
+    container_name: ecommerce-mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    networks:
+      - ecommerce-net
+    healthcheck:
+      test: [ "CMD", "mongosh", "--eval", "db.adminCommand('ping')" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: ecommerce-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      # Init script to create multiple databases (orders + identity)
+      - ./init-postgres.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - ecommerce-net
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: ecommerce-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - ecommerce-net
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # =========================================================================
+  # Backend Microservices
+  # =========================================================================
+
+  catalog-service:
+    build:
+      context: ../services/catalog-service
+      dockerfile: Dockerfile
+    container_name: ecommerce-catalog
+    ports:
+      - "3001:3001"
+    environment:
+      PORT: 3001
+      MONGO_URI: mongodb://mongodb:27017/catalog
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - ecommerce-net
+
+  order-service:
+    build:
+      context: ../services/order-service
+      dockerfile: Dockerfile
+    container_name: ecommerce-orders
+    ports:
+      - "3002:3002"
+    environment:
+      PORT: 3002
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/orders
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ecommerce-net
+
+  identity-service:
+    build:
+      context: ../services/identity-service
+      dockerfile: Dockerfile
+    container_name: ecommerce-identity
+    ports:
+      - "3003:3003"
+    environment:
+      PORT: 3003
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/identity
+      JWT_SECRET: local-dev-secret-change-in-production
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ecommerce-net
+
+  cart-service:
+    build:
+      context: ../services/cart-service
+      dockerfile: Dockerfile
+    container_name: ecommerce-cart
+    ports:
+      - "3004:3004"
+    environment:
+      PORT: 3004
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - ecommerce-net
+
+  api-gateway:
+    build:
+      context: ../services/api-gateway
+      dockerfile: Dockerfile
+    container_name: ecommerce-api-gateway
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: 3000
+      CATALOG_URL: http://catalog-service:3001
+      ORDER_URL: http://order-service:3002
+      IDENTITY_URL: http://identity-service:3003
+      CART_URL: http://cart-service:3004
+      JWT_SECRET: local-dev-secret-change-in-production
+    depends_on:
+      - identity-service
+      - catalog-service
+      - order-service
+      - cart-service
+    networks:
+      - ecommerce-net
+
+  # =========================================================================
+  # Frontend Apps
+  # =========================================================================
+
+  frontend-store:
+    build:
+      context: ../apps/frontend-store
+      dockerfile: Dockerfile
+    container_name: ecommerce-store
+    ports:
+      - "8080:80"
+    networks:
+      - ecommerce-net
+
+  admin-dashboard:
+    build:
+      context: ../apps/admin-dashboard
+      dockerfile: Dockerfile
+    container_name: ecommerce-admin
+    ports:
+      - "8081:80"
+    networks:
+      - ecommerce-net
+
+# ===========================================================================
+# Shared Network & Volumes
+# ===========================================================================
+# WHY A CUSTOM BRIDGE NETWORK?
+# The default bridge network doesn't support container name DNS resolution.
+# A custom bridge network allows services to reach each other by name
+# (e.g., "mongodb", "postgres") instead of IP addresses, which simplifies
+# configuration and is closer to how Kubernetes DNS works.
+
+networks:
+  ecommerce-net:
+    driver: bridge
+
+volumes:
+  mongo-data:
+  pg-data:
+  redis-data:

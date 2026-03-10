@@ -1,0 +1,26 @@
+# ===========================================================================
+# Kubernetes Service — Catalog Service
+# ===========================================================================
+# A Service provides a stable network endpoint for a set of pods.
+# ClusterIP (the default type) exposes the service inside the cluster only.
+# Other services reach it via `catalog-service:3001`.
+#
+# For external access, you'd add an Ingress resource or use LoadBalancer
+# type — but ClusterIP is the right default for internal microservices.
+# ===========================================================================
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-service
+  namespace: default
+  labels:
+    app: catalog-service
+spec:
+  type: ClusterIP
+  selector:
+    app: catalog-service
+  ports:
+    - protocol: TCP
+      port: 3001
+      targetPort: 3001
